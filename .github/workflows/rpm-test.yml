@@ -1,0 +1,65 @@
+name: rpm test build
+
+# Fork-only test of linux/rpm.sh: builds the Linux binary as the release does, packages
+# the .rpm, installs it in clean Fedora, Tumbleweed and Leap containers, and publishes a
+# prerelease with only the .rpm on this repository. Not part of the PR.
+on:
+  push:
+    branches: [linux/rpm]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rpm:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev
+
+      - name: Version
+        run: echo "VERSION=0.4.1-nightly.$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          YTM_VERSION: ${{ env.VERSION }}
+        run: cargo build --release --locked
+
+      - name: Build the .rpm
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src fedora:latest \
+            sh -c 'dnf install -yq rpm-build && sh linux/rpm.sh target/release/ytm-rs "$0" out' "$VERSION"
+          ls -l out
+
+      - name: Install on Fedora
+        run: |
+          docker run --rm -v "$PWD/out:/out:ro" fedora:latest \
+            sh -c 'dnf install -yq /out/*.rpm && libs=$(ldd /usr/lib/ytm-rs/ytm-rs) && ! echo "$libs" | grep "not found" && rpm -qi ytm-rs'
+
+      - name: Install on openSUSE Tumbleweed
+        run: |
+          docker run --rm -v "$PWD/out:/out:ro" registry.opensuse.org/opensuse/tumbleweed:latest \
+            sh -c 'zypper -q --non-interactive install --allow-unsigned-rpm /out/*.rpm && libs=$(ldd /usr/lib/ytm-rs/ytm-rs) && ! echo "$libs" | grep "not found" && rpm -qi ytm-rs'
+
+      - name: Install on openSUSE Leap 15.6
+        run: |
+          docker run --rm -v "$PWD/out:/out:ro" registry.opensuse.org/opensuse/leap:15.6 \
+            sh -c 'zypper -q --non-interactive install --allow-unsigned-rpm /out/*.rpm && libs=$(ldd /usr/lib/ytm-rs/ytm-rs) && ! echo "$libs" | grep "not found" && rpm -qi ytm-rs'
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="rpm-test-$GITHUB_RUN_NUMBER"
+          gh release create "$tag" out/*.rpm --prerelease --target "$GITHUB_SHA" --title "ytm-rs $VERSION (.rpm test)" \
+            --notes "Test build of the .rpm for Fedora and openSUSE, from the linux/rpm branch. Install: \`sudo dnf install ./<file>.rpm\` (openSUSE: \`sudo zypper install --allow-unsigned-rpm ./<file>.rpm\`). Remove: \`sudo rpm -e ytm-rs\`."
