@@ -669,12 +669,14 @@ impl App {
         let editing = ctx.text_edit_focused();
         let i = ctx.input(|i| {
             // Once per press, and not with Ctrl+F and the like, which mean something else.
-            let k = |key: egui::Key| {
+            // With `shift`, only with Shift held for that press itself.
+            let once = |key: egui::Key, shift: bool| {
                 !typing
-                    && i.events.iter().any(|e| matches!(e, egui::Event::Key { key: which, pressed: true, repeat: false, modifiers, .. } if *which == key &&!modifiers.ctrl && !modifiers.alt && !modifiers.command))
+                    && i.events.iter().any(|e| matches!(e, egui::Event::Key { key: which, pressed: true, repeat: false, modifiers, .. } if *which == key && (!shift || modifiers.shift) && !modifiers.ctrl && !modifiers.alt && !modifiers.command))
             };
+            let k = |key| once(key, false);
+            let shift = |key| once(key, true);
             let ctrl = |key| !editing && i.modifiers.ctrl && i.key_pressed(key);
-            let shift = |key| k(key) && i.modifiers.shift;
             (
                 k(egui::Key::Space),
                 (!backup_prompt_open && i.pointer.button_pressed(egui::PointerButton::Extra1))
